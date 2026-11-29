@@ -43,6 +43,11 @@ extern SPI_HandleTypeDef hspi1;
 #define S1_SR        0x0003U
 #define S1_RX_RSR    0x0026U
 #define S1_RX_RD     0x0028U
+#define S1_TX_FSR    0x0020U
+#define S1_TX_WR     0x0024U
+#define S1_DIPR      0x000CU
+#define S1_DPORT     0x0010U
+#define S1_IR        0x0002U
 #define S1_RXBUF_SIZE 0x001EU
 #define S1_TXBUF_SIZE 0x001FU
 
@@ -176,13 +181,14 @@ static bool ring_read(uint8_t block, uint16_t pointer, uint8_t *data, uint16_t s
   return true;
 }
 
-static bool ring_write(uint16_t pointer, const uint8_t *data, uint16_t size)
+static bool ring_write(uint8_t block, uint16_t pointer,
+                       const uint8_t *data, uint16_t size)
 {
   uint16_t offset = pointer & (SOCKET_BUF_SIZE - 1U);
   uint16_t first = size;
   if ((uint32_t)offset + size > SOCKET_BUF_SIZE) first = (uint16_t)(SOCKET_BUF_SIZE - offset);
-  if (!reg_write(W5500_BSB_S0_TX, offset, data, first)) return false;
-  if (first != size) return reg_write(W5500_BSB_S0_TX, 0U, data + first, (uint16_t)(size - first));
+  if (!reg_write(block, offset, data, first)) return false;
+  if (first != size) return reg_write(block, 0U, data + first, (uint16_t)(size - first));
   return true;
 }
 
@@ -233,7 +239,7 @@ static void respond_to_ping(void)
   memcpy(destination, header, sizeof(destination));
   (void)reg_write(W5500_BSB_S0_REG, S0_DIPR, destination, sizeof(destination));
   uint16_t tx_pointer = read16(W5500_BSB_S0_REG, S0_TX_WR);
-  if (!ring_write(tx_pointer, packet, packet_length)) return;
+  if (!ring_write(W5500_BSB_S0_TX, tx_pointer, packet, packet_length)) return;
   write16(W5500_BSB_S0_REG, S0_TX_WR, (uint16_t)(tx_pointer + packet_length));
   write8(W5500_BSB_S0_REG, 0x0002U, 0x1CU); /* clear prior SEND_OK/timeout/RECV flags */
   if (issue_command(W5500_BSB_S0_REG, S0_CR, CMD_SEND))
@@ -278,11 +284,11 @@ bool W5500_Init(void)
   version = read8(W5500_BSB_COMMON, REG_VERSIONR);
   if (version != 0x04U) return false;
 
-  /* Isolated point-to-point test network: host 192.168.3.1/24, W5500 .100. */
-  const uint8_t gateway[4] = {192U, 168U, 3U, 1U};
+  /* Isolated point-to-point test network: host 192.168.1.1/24, W5500 .107. */
+  const uint8_t gateway[4] = {192U, 168U, 1U, 1U};
   const uint8_t subnet[4]  = {255U, 255U, 255U, 0U};
   const uint8_t mac[6]     = {0x02U, 0x55U, 0x50U, 0x00U, 0x00U, 0x01U};
-  const uint8_t ip[4]      = {192U, 168U, 3U, 100U};
+  const uint8_t ip[4]      = {192U, 168U, 1U, 107U};
   if (!reg_write(W5500_BSB_COMMON, REG_GAR, gateway, sizeof(gateway)) ||
       !reg_write(W5500_BSB_COMMON, REG_SUBR, subnet, sizeof(subnet)) ||
       !reg_write(W5500_BSB_COMMON, REG_SHAR, mac, sizeof(mac)) ||
@@ -341,6 +347,45 @@ bool W5500_ReceiveUdp(uint8_t *data, uint16_t capacity, uint16_t *length,
   write16(W5500_BSB_S1_REG, S1_RX_RD, (uint16_t)(read_pointer + sizeof(header) + packet_length));
   (void)issue_command(W5500_BSB_S1_REG, S1_CR, CMD_RECV);
   return true;
+}
+
+bool W5500_SendUdp(const uint8_t *data, uint16_t length,
+                   const uint8_t destination_ip[4], uint16_t destination_port)
+{
+  if (data == NULL || destination_ip == NULL || length == 0U ||
+      length > SOCKET_BUF_SIZE ||
+      read8(W5500_BSB_S1_REG, S1_SR) != STATUS_UDP)
+    return false;
+
+  if (rx_size(W5500_BSB_S1_REG, S1_TX_FSR) < length) return false;
+
+  if (!reg_write(W5500_BSB_S1_REG, S1_DIPR, destination_ip, 4U)) return false;
+  write16(W5500_BSB_S1_REG, S1_DPORT, destination_port);
+
+  uint16_t tx_pointer = read16(W5500_BSB_S1_REG, S1_TX_WR);
+  if (!ring_write(W5500_BSB_S1_TX, tx_pointer, data, length)) return false;
+  write16(W5500_BSB_S1_REG, S1_TX_WR, (uint16_t)(tx_pointer + length));
+
+  /* Clear previous SEND_OK/TIMEOUT/RECV flags before starting this datagram. */
+  write8(W5500_BSB_S1_REG, S1_IR, 0x1CU);
+  if (!issue_command(W5500_BSB_S1_REG, S1_CR, CMD_SEND)) return false;
+
+  const uint32_t started = HAL_GetTick();
+  while ((uint32_t)(HAL_GetTick() - started) < 100U)
+  {
+    const uint8_t interrupt = read8(W5500_BSB_S1_REG, S1_IR);
+    if ((interrupt & 0x10U) != 0U)
+    {
+      write8(W5500_BSB_S1_REG, S1_IR, 0x10U);
+      return true;
+    }
+    if ((interrupt & 0x08U) != 0U)
+    {
+      write8(W5500_BSB_S1_REG, S1_IR, 0x08U);
+      return false;
+    }
+  }
+  return false;
 }
 
 bool W5500_LinkIsUp(void) { return (read8(W5500_BSB_COMMON, REG_PHYCFGR) & 0x01U) != 0U; }

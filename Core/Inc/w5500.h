@@ -8,6 +8,8 @@ bool W5500_Init(void);
 void W5500_Poll(void);
 bool W5500_ReceiveUdp(uint8_t *data, uint16_t capacity, uint16_t *length,
                       uint8_t source_ip[4], uint16_t *source_port);
+bool W5500_SendUdp(const uint8_t *data, uint16_t length,
+                   const uint8_t destination_ip[4], uint16_t destination_port);
 bool W5500_LinkIsUp(void);
 uint32_t W5500_GetPingCount(void);
 uint8_t W5500_GetVersion(void);
