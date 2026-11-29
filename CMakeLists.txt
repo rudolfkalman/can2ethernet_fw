@@ -30,15 +30,6 @@ message("Build type: " ${CMAKE_BUILD_TYPE})
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
-set(BOARD_TYPE_VALUE "${BOARD_TYPE}")
-if(BOARD_TYPE STREQUAL "BOARD_TYPE_PWM")
-    set(BOARD_TYPE_VALUE 1)
-elseif(BOARD_TYPE STREQUAL "BOARD_TYPE_LIMIT")
-    set(BOARD_TYPE_VALUE 2)
-elseif(BOARD_TYPE STREQUAL "BOARD_TYPE_ABS")
-    set(BOARD_TYPE_VALUE 3)
-endif()
-
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
 
@@ -53,50 +44,20 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
-    "Bsp/AS5600/Src/drv_as5600.c"
     "Bsp/Stdio/Src/drv_stdio.c"
-    "Bsp/PID/Src/pid.c"
     "Core/Src/w5500.c"
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
-    App/Config
-    Bsp/AS5600/Inc
-    Bsp/I2C/Inc
     Bsp/Stdio/Inc
-    Bsp/PID/Inc
     Core/Inc
 )
 
 add_subdirectory(shared)
 
 # Add project symbols (macros)
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined symbols
-    CAN_DEVICE_ID=${CAN_ID}
-    BOARD_TYPE=${BOARD_TYPE_VALUE}
-)
-
-if(BOARD_TYPE_VALUE EQUAL 3)
-    set(PID_GAIN_HEADER_NAME "gain_${CAN_ID}.h")
-
-    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/App/Config/${PID_GAIN_HEADER_NAME}")
-        message(FATAL_ERROR "Missing App/Config/${PID_GAIN_HEADER_NAME}")
-    endif()
-
-    configure_file(
-        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/pid_gain.h.in"
-        "${CMAKE_CURRENT_BINARY_DIR}/generated/pid_gain.h"
-        @ONLY
-    )
-
-    target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-        "${CMAKE_CURRENT_BINARY_DIR}/generated"
-    )
-endif()
-
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 
